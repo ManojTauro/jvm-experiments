@@ -1,0 +1,38 @@
+# VarHandle — learning log
+
+## 1. `clicks++` is not atomic
+- **Idea:** `++` is three steps: read, add 1, write. Two threads can read the same value, so one update gets lost.
+- **Saw:** T=5, N=1M → actual < expected, different every run. T=1 → always equal.
+- **Why:** with one thread there is nothing to interleave with. A race needs two or more threads touching the same field at the same time.
+
+## 2. Start all, then join all
+- **Idea:** start every thread in one loop, then join every thread in a second loop.
+- **Why:** start and join in the same loop would run the threads one at a time, so there's no race to see.
+- **Gotcha:** `join()` on a thread that has already finished returns straight away, so the order you join in doesn't matter.
+- **Bonus:** after `join()` returns, `main` is guaranteed to see everything that thread wrote (join is a happens-before edge). That's why reading `profile.clicks` after joining is safe.
+
+## 3. `volatile` doesn't fix `++`
+- **Saw:** made `clicks` volatile → still loses updates.
+- **Idea:** volatile = **visibility** (each read sees the latest write) + ordering. It does **not** give **atomicity** (nothing can happen between the read and the write).
+- **Why:** both threads can read 5 (a fresh value, correctly), both compute 6, both write 6 → one click lost. Every single read and write was "visible"; the gap between them is the problem.
+- **Rule:** volatile works when one thread writes and the others only read (e.g. a stop flag). It fails for read-modify-write (`++`, `+=`, check-then-act).
+
+## 4. Small N hides the race
+- **Saw:** N=10 → no lost updates, though the code is still broken.
+- **Why:** starting a thread takes far longer than 10 `++` calls. Each thread finishes before the next one starts, so they never overlap.
+- **Measured** (each thread records `nanoTime` before/after its loop; JDK 25, T=5):
+  - N=10: each thread's loop takes ~0.5–4.5 µs; gap from one thread's end to the next one's start (`start[i+1] − end[i]`) is ~17–118 µs → no overlap. Closest call: 0.9 µs gap.
+  - N=1M run 1: every thread runs ~23–30 ms, all windows overlap → 1.4M lost.
+  - Rerun 2026-11-26 (screenshots used in the X post): N=10 loops ~0.4–7.6 µs, gaps ~16–151 µs; once, two threads overlapped for ~0.3 µs and still 0 lost.
+- **Lesson:** a race only shows up if threads overlap **long enough** for two `++` to collide. A brief overlap can still pass. A passing test isn't proof the code is correct.
+
+## 5. The JIT can "hide" the race
+- **Saw:** plain `long`, N=1M → runs 1–2 lose updates; runs 3–10 are always exact. With `-Xint` (no JIT): loses updates on every run, and it's slower.
+- **Why:** once the loop is hot, the JIT inlines `onClick()` and, since a plain field may be assumed to be touched by no other thread, turns the loop into roughly one read, `+ N`, one write (`clicks = clicks + N`, not `= N`). Each thread's work shrinks to nanoseconds, so threads stop overlapping.
+- **Measured:** N=1M loop time per thread: run 1 ≈ 23–30 ms → run 2 ≈ 0.8–2.4 ms → run 3 ≈ **50–90 ns**. A million real increments can't run in 50 ns, so the loop was collapsed.
+- **Varies per launch:** in one 2026-11-26 run, run 3 still took ~0.6–4.6 ms and lost 2.05M; in the next, run 3 took 0.1 µs and was exact. When the JIT kicks in isn't fixed.
+- **PrintCompilation (2026-11-28):** `onClick` reached C2 (tier 4) at ~39 ms. The loop was OSR-compiled by C1, then C2; the C2 OSR was dropped once ("uncommon trap") during run 1. The full C2 compile of the thread lambda landed at ~91 ms, during run 2, and runs 3+ were exact: new threads start straight in C2 code.
+- **Control runs (2026-11-28, 10 runs each):** `-Xint` → lost ~2.8–3.7M every run, loops ~80–185 ms. `-XX:CompileCommand=dontinline,varhandle.Profile::onClick` → lost ~2.6–3.6M every run, loops ~18–46 ms (C2 still on). So inlining `onClick` is what lets the loop collapse.
+- **Still broken:** if two threads did overlap, a whole 1,000,000 would be lost in one go. The race is still there, just rarer and bigger. **Seen 2026-11-28:** run 3 lost exactly 4,000,000 (final count 1M: all 5 threads read 0 and wrote 1M), then runs 4–10 were exact.
+- **volatile:** forbids this. Every `++` must really read and write memory, so the writes can't be merged. **Confirmed 2026-11-28:** lost ~2.5–3.2M every run, loops ~99–116 ms (5× slower than plain + `dontinline`). Volatile brings the bug back into view, costs speed, and is still broken.
+- **Lesson:** results depend on the JIT tier. Warm-up changes behaviour, so the run you test may not be the code you ship.
