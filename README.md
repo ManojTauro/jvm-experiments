@@ -8,7 +8,7 @@ Each experiment follows the same loop: **question → prediction → measurement
 
 | Experiment | One-line finding | Post |
 |---|---|---|
-| [concurrency/varhandle](concurrency/varhandle) | A racy counter can pass at small N or once the JIT has warmed up; the fixes cost very different things (locks park threads, atomics bounce a cache line) | — |
+| [concurrency/varhandle](concurrency/varhandle) | A racy counter can pass at small N or once the JIT has warmed up; the fixes cost very different things (locks park threads, atomics bounce a cache line) | [5 threads vs 1](https://x.com/189ef30f2f2243f/status/2127048255254978719) |
 
 ## Layout
 
