@@ -14,7 +14,7 @@ Every result below was predicted first, then measured. The full log, with the re
 | 4 | The JIT can hide the race: once C2 inlines `onClick`, the loop collapses to ~one write, threads stop overlapping and runs come out exact | log §5 |
 | 5 | `synchronized` → 0 lost **with** overlap; much slower before warm-up (824 ms → ~100 ms) | log §6 |
 | 6 | Contended `synchronized` parks threads (~150k voluntary context switches); `AtomicLong` stays out of the kernel (~600) | log §7 |
-| 7 | `AtomicLong`, same 5M total increments: 1 thread ~27 ms, 5 threads ~70–130 ms. Adding threads makes it slower: one shared cache line bounces between cores | log §8 *(in progress)* |
+| 7 | `AtomicLong`, same 5M total increments: 1 thread ~27 ms, 5 threads ~114 ms (medians). Adding threads makes it ~4× slower; likely one shared cache line bouncing between cores (not yet measured) | log §8 |
 
 ## Run it
 

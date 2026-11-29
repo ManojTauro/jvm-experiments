@@ -48,3 +48,12 @@
 - **Saw (2026-11-28, `cs.sh`: GNU `time -v`, T=5, N=1M, 10 runs per JVM, 3 reps):** voluntary context switches: atomic T=1 ~360–460 (JVM noise floor), atomic T=5 ~550–730, sync T=5 ~139k–185k (~300×).
 - **Why:** each voluntary switch is a thread giving up its CPU to sleep. Contended `synchronized` parks losing threads (futex: sleep, then a kernel wake-up). AtomicLong losers wait in hardware for the cache line and never enter the kernel. ~150k parks / 50M increments ≈ 0.3% of acquisitions (estimate), but each park costs far more than a CAS.
 - **Lesson:** AtomicLong's edge under contention is avoiding the OS, not a faster instruction. Open: counts are per JVM (all 10 runs), so it's not yet shown that parking causes the slow runs 1–2.
+
+## 8. AtomicLong: 5 threads slower than 1 for the same work
+- **Saw (2026-11-29, same 5M increments in total, 10 runs per JVM):** 1 thread × 5M → 24.2–34.6 ms (median ~27). 5 threads × 1M → 70.5–139.2 ms (median ~114), lost 0 with OVERLAP every run. More threads, **~4× slower**. An earlier run (2026-11-28) gave the same picture: 25.0–35.0 vs 69.5–131.9 ms.
+- **Screenshot:** ![atomic 5 vs 1 threads](img/2026-11-29-atomic-5-vs-1-threads.png)
+- **Per increment:** 1 thread: 27 ms / 5M ≈ **5 ns** (the line stays in one core's L1). 5 threads: ~100 ms / 5M ≈ **20 ns**, one after another.
+- **Why (my explanation, not measured yet):** to increment, a core must own the counter's 64-byte cache line exclusively (MESI: read-for-ownership, other copies → Invalid, owner → Modified). With 5 threads the line can only be in one place, so they take turns (serialised), and almost every turn moves the line to another core (a cache-to-cache transfer, typically ~40–80 ns; the 20 ns average is lower because a core sometimes gets a few increments in before losing the line).
+- **No retries:** the JDK source shows a CAS loop (`weakCompareAndSetLong`), but `Unsafe.getAndAddLong` is an intrinsic and on x86 C2 emits a single `LOCK XADD` *(from the source, not yet checked in the assembly)*. The cost is the line moving, not failed CASes.
+- **Spread:** 5T swings ~2× (70–139 ms) vs ~1.4× for 1T. Likely thread placement on the hybrid CPU (P-cores vs E-cores) plus which cores share the line. Unverified.
+- **Open:** prove it's the line, not something else. Next: `atomic-own` (one counter per thread; prediction ~40 ms, range 20–80, vs ~5 ms if each counter had its own line, since the 5 counters likely share 2–4 lines: false sharing). Also `perf stat -e cache-misses` for 1T vs 5T.
