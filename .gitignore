@@ -28,3 +28,10 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+### IntelliJ project files (local only) ###
+.idea/
+*.iml
+
+### IntelliJ project files (local only) ###
+.idea/
+*.iml

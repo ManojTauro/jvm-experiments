@@ -7,8 +7,8 @@
 #   TIMER="/usr/bin/time -v" ./run.sh sync 5   wraps ONLY the java process, so javac is not measured
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/out/script"          # out/ is gitignored
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+OUT="$ROOT/out"          # out/ is gitignored
 
 javac -d "$OUT" "$ROOT"/src/varhandle/*.java
 
