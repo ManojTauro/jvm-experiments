@@ -1,9 +1,6 @@
 package varhandle;
 
-public class Profile {
-    long clicks;
-
-    public void onClick() {
-        clicks++;
-    }
+public interface Profile {
+    void onClick();
+    long getClicks();
 }

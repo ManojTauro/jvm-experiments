@@ -36,3 +36,15 @@
 - **Still broken:** if two threads did overlap, a whole 1,000,000 would be lost in one go. The race is still there, just rarer and bigger. **Seen 2026-11-28:** run 3 lost exactly 4,000,000 (final count 1M: all 5 threads read 0 and wrote 1M), then runs 4–10 were exact.
 - **volatile:** forbids this. Every `++` must really read and write memory, so the writes can't be merged. **Confirmed 2026-11-28:** lost ~2.5–3.2M every run, loops ~99–116 ms (5× slower than plain + `dontinline`). Volatile brings the bug back into view, costs speed, and is still broken.
 - **Lesson:** results depend on the JIT tier. Warm-up changes behaviour, so the run you test may not be the code you ship.
+
+## 6. `synchronized` fixes it (Stage 2a)
+- **Saw (2026-11-28, T=5, N=1M, 10 runs):** lost 0 every run, **with** OVERLAP every run. Longest loop 824 / 642 ms in runs 1–2, then 76–188 ms in runs 3–10.
+- **Why correct:** threads still run at the same time, but only one can be inside `onClick()` at once, so read-add-write can't interleave. Overlap + 0 lost is a pass that means something (plain `long` only passed *without* overlap).
+- **Why faster after warm-up:** C2 inlines `onClick`, so lock/unlock become inline code; an uncontended lock is one CAS on the object header; a contended one spins briefly, then parks (OSTEP ch. 28 two-phase lock). C2 may also coarsen the lock across unrolled iterations *(unverified: compare with `-XX:-EliminateLocks`)*. Biased locking is gone (removed JDK 18).
+- **Why never 0.1 µs:** each unlock must publish the value to the next thread that locks (happens-before), so the loop can't be merged. Later-run time is mostly threads waiting their turn.
+- **Spread:** 76–188 ms across runs 3–10: lock queueing + host noise. Hand-timed numbers are rough until Stage 6 (JMH).
+
+## 7. Context switches: sync parks, atomic doesn't
+- **Saw (2026-11-28, `cs.sh`: GNU `time -v`, T=5, N=1M, 10 runs per JVM, 3 reps):** voluntary context switches: atomic T=1 ~360–460 (JVM noise floor), atomic T=5 ~550–730, sync T=5 ~139k–185k (~300×).
+- **Why:** each voluntary switch is a thread giving up its CPU to sleep. Contended `synchronized` parks losing threads (futex: sleep, then a kernel wake-up). AtomicLong losers wait in hardware for the cache line and never enter the kernel. ~150k parks / 50M increments ≈ 0.3% of acquisitions (estimate), but each park costs far more than a CAS.
+- **Lesson:** AtomicLong's edge under contention is avoiding the OS, not a faster instruction. Open: counts are per JVM (all 10 runs), so it's not yet shown that parking causes the slow runs 1–2.

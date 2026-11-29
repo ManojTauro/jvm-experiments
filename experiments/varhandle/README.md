@@ -22,7 +22,7 @@ Names, JEP numbers, flags and API signatures marked *(verify)* are from memory.
 
 ## Stage 1: the need for atomicity
 
-**Build:** a `Profile` class with a plain `long clicks` field and an
+**Build:** a `ProfileLong` class with a plain `long clicks` field and an
 `onClick()` method that does `clicks++`. Start T threads; each calls
 `onClick()` N times on the *same* profile. Join them, then print the expected
 count (T × N) vs the actual count.
@@ -41,7 +41,7 @@ testing concurrent code?
 
 ## Stage 2: the standard fix, and its hidden cost
 
-**Build (2a, correctness):** two more versions of `Profile`: one with
+**Build (2a, correctness):** two more versions of `ProfileLong`: one with
 `synchronized onClick()`, one where `clicks` is an `AtomicLong`. Re-run
 Stage 1's harness for both.
 
@@ -71,7 +71,7 @@ fields, reference, second object).
 
 ## Stage 3: VarHandle on a plain field
 
-**Build:** a fourth `Profile` that keeps a plain `long clicks` field and gets
+**Build:** a fourth `ProfileLong` that keeps a plain `long clicks` field and gets
 atomicity through a `VarHandle` (look up the field once, then use an atomic
 add in `onClick()`).
 

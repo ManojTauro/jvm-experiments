@@ -1,11 +1,15 @@
 package varhandle;
 
+import java.util.function.Supplier;
+
 public class VarHandleExperiment {
 
     record Result(long clicks, long longestLoopNs, boolean overlap) {}
 
-    private static Result runOnce(int t, int n) throws InterruptedException {
-        Profile profile = new Profile();
+    // Takes a factory, not a Profile: every run must start from a fresh counter at 0,
+    // otherwise run 2 would inherit run 1's clicks and "lost" would be meaningless.
+    private static Result runOnce(Supplier<Profile> newProfile, int t, int n) throws InterruptedException {
+        Profile profile = newProfile.get();
         long[] startNs = new long[t];
         long[] endNs = new long[t];
         Thread[] threads = new Thread[t];
@@ -43,7 +47,7 @@ public class VarHandleExperiment {
             }
         }
 
-        return new Result(profile.clicks, longestLoop, overlap);
+        return new Result(profile.getClicks(), longestLoop, overlap);
     }
 
     private static String time(long ns) {
@@ -52,14 +56,26 @@ public class VarHandleExperiment {
     }
 
     public static void main(String[] args) throws InterruptedException {
-        int t = 5;
-        int n = 1_000_000;
+        // Usage: VarHandleExperiment [plain|sync|atomic] [threads] [increments per thread]
+        //        defaults: atomic 5 1000000
+        String variant = args.length > 0 ? args[0] : "atomic";
+        int t = args.length > 1 ? Integer.parseInt(args[1]) : 5;
+        int n = args.length > 2 ? Integer.parseInt(args[2]) : 1_000_000;
         long expected = (long) t * n;
 
-        System.out.printf("threads=%d  increments per thread=%,d  expected=%,d%n%n", t, n, expected);
+        Supplier<Profile> newProfile = switch (variant) {
+            case "plain"  -> ProfileLong::new;
+            case "sync"   -> ProfileSynchronized::new;
+            case "atomic" -> ProfileAtomicLong::new;
+            default -> throw new IllegalArgumentException(
+                    "unknown variant '" + variant + "' (expected plain, sync or atomic)");
+        };
+
+        System.out.printf("variant=%s  threads=%d  increments per thread=%,d  expected=%,d%n%n",
+                variant, t, n, expected);
 
         for (int run = 1; run <= 10; run++) {
-            Result r = runOnce(t, n);
+            Result r = runOnce(newProfile, t, n);
             System.out.printf("run=%-2d  lost=%,-10d  longest loop=%-9s  %s%n",
                     run, expected - r.clicks(), time(r.longestLoopNs()),
                     r.overlap() ? "OVERLAP" : "no overlap");
