@@ -15,13 +15,15 @@ Every result below was predicted first, then measured. The full log, with the re
 | 5 | `synchronized` → 0 lost **with** overlap; much slower before warm-up (824 ms → ~100 ms) | log §6 |
 | 6 | Contended `synchronized` parks threads (~150k voluntary context switches); `AtomicLong` stays out of the kernel (~600) | log §7 |
 | 7 | `AtomicLong`, same 5M total increments: 1 thread ~27 ms, 5 threads ~114 ms (medians). Adding threads makes it ~4× slower; likely one shared cache line bouncing between cores (not yet measured) | log §8 |
+| 8 | One `AtomicLong` per thread is still slow (~35 ms): the counters share cache lines (false sharing) | log §9 |
+| 9 | Padding each counter to its own line: ~6 ms, ~6× faster than unpadded, ~12× faster than one shared counter, ~5× faster than 1 thread | log §10 |
 
 ## Run it
 
 Plain `javac`/`java`, no build tool. Needs JDK 25.
 
 ```bash
-./run.sh <plain|sync|atomic> <threads> <increments per thread>
+./run.sh <plain|sync|atomic|atomic-own|atomic-own-pad> <threads> <increments per thread>
 ./run.sh atomic 5 1000000
 
 ./run.sh jit plain 5 1000000                     # + PrintCompilation, filtered

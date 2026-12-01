@@ -57,3 +57,24 @@
 - **No retries:** the JDK source shows a CAS loop (`weakCompareAndSetLong`), but `Unsafe.getAndAddLong` is an intrinsic and on x86 C2 emits a single `LOCK XADD` *(from the source, not yet checked in the assembly)*. The cost is the line moving, not failed CASes.
 - **Spread:** 5T swings ~2× (70–139 ms) vs ~1.4× for 1T. Likely thread placement on the hybrid CPU (P-cores vs E-cores) plus which cores share the line. Unverified.
 - **Open:** prove it's the line, not something else. Next: `atomic-own` (one counter per thread; prediction ~40 ms, range 20–80, vs ~5 ms if each counter had its own line, since the 5 counters likely share 2–4 lines: false sharing). Also `perf stat -e cache-misses` for 1T vs 5T.
+
+## 9. Own counter per thread: still slow (false sharing)
+- **Predicted:** each thread has its own `AtomicLong`, so no contention: ~5 ms per thread, ~5× faster than 1 thread.
+- **Saw (2026-11-29, T=5, N=1M):** lost 0; longest loop 28–62 ms, median **~37 ms**. Shared counter: median ~80 ms. 1 thread × 5M: median ~29 ms.
+- **Why (not measured yet):** the counters sit next to each other in memory, so several share a 64-byte cache line. Each thread has its own counter, but not its own line. Writing c1 invalidates the whole line, so c0's thread has to fetch it back. This is **false sharing**.
+- **Fix:** pad each counter so no other counter is within 64 bytes of it: 56 bytes (7 longs) after `value`, e.g. `PaddedAtomicLong extends AtomicLong { long p1…p7; }`.
+- **Prediction for padded:** ~5–10 ms → false sharing confirmed. ~15–25 ms → partly; try 128-byte padding. ~35 ms → false sharing wasn't the cause.
+
+## 10. Padding fixes it: false sharing confirmed
+- **Saw (2026-11-29, `atomic-own-pad`, T=5, N=1M):** lost 0; runs 3–10: **6.5–7.4 ms**. Runs 1–2: ~19 ms (JIT warm-up).
+- **Counter:** `PaddedAtomicLong extends AtomicLong { long p1…p7; }`, 56 bytes after `value`, so no two counters share a line.
+- **Result vs prediction:** predicted ~5–10 ms → matches.
+
+  | Variant (T=5 unless noted, rerun of all four after the fix) | Average |
+  |---|---|
+  | 1 thread × 5M | ~30 ms |
+  | shared counter | ~75 ms |
+  | own counter | ~35 ms |
+  | own counter, padded | **~6 ms** |
+
+- **Lesson:** separate variables aren't enough; separate cache lines are. Only the memory layout changed, and it got ~6× faster. Padded is also ~5× faster than 1 thread: the first time 5 threads actually beat 1.
